@@ -10,6 +10,8 @@ import 'package:analyzer/dart/ast/token.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:analyzer/error/error.dart';
 
+import '../flutter_analysis_rule.dart';
+
 // Pattern matching GitHub issue URLs starting with the Flutter issue creation prefix.
 // Delimiters (whitespace, quotes, backslashes, parentheses, brackets) define the URL boundary.
 final RegExp _issueUrlPattern = RegExp(
@@ -33,7 +35,7 @@ const Set<String> _validTemplates = <String>{
 };
 
 /// Links to create GitHub issues must specify a valid template or use "/choose".
-class IssueLinkSyntax extends AnalysisRule {
+class IssueLinkSyntax extends FlutterAnalysisRule {
   IssueLinkSyntax() : super(name: code.name, description: ruleDescription);
 
   static const String ruleDescription =
@@ -52,8 +54,12 @@ class IssueLinkSyntax extends AnalysisRule {
   LintCode get diagnosticCode => code;
 
   @override
-  void registerNodeProcessors(RuleVisitorRegistry registry, RuleContext context) {
-    final visitor = _Visitor(this, context);
+  void registerCustomNodeProcessors(RuleVisitorRegistry registry, RuleContext context) {
+    final String filePath = context.definingUnit.file.path.replaceAll(r'\', '/');
+    if (filePath.endsWith('_test.dart') || filePath.endsWith('issue_link_syntax.dart')) {
+      return;
+    }
+    final visitor = _Visitor(this);
     registry
       ..addAdjacentStrings(this, visitor)
       ..addCompilationUnit(this, visitor)
@@ -63,19 +69,9 @@ class IssueLinkSyntax extends AnalysisRule {
 }
 
 class _Visitor extends SimpleAstVisitor<void> {
-  _Visitor(this.rule, this.context);
+  _Visitor(this.rule);
 
   final AnalysisRule rule;
-  final RuleContext context;
-
-  bool _shouldSkip() {
-    final String? filePath = context.currentUnit?.file.path;
-    if (filePath == null) {
-      return false;
-    }
-    // Skip test files and this rule's own file (to prevent self-reporting on its constants/messages).
-    return filePath.endsWith('_test.dart') || filePath.endsWith('issue_link_syntax.dart');
-  }
 
   static bool _isValidIssueUrl(String url) {
     if (url == _issueLinkPrefix) {
@@ -116,9 +112,6 @@ class _Visitor extends SimpleAstVisitor<void> {
 
   @override
   void visitCompilationUnit(CompilationUnit node) {
-    if (_shouldSkip()) {
-      return;
-    }
     // In the Dart analyzer AST, non-doc comments (`// ...`) are not represented
     // as Comment AST nodes; they are attached to lexical tokens as precedingComments.
     // We walk the token stream from beginToken to ensure all comments are inspected.
@@ -140,9 +133,6 @@ class _Visitor extends SimpleAstVisitor<void> {
 
   @override
   void visitSimpleStringLiteral(SimpleStringLiteral node) {
-    if (_shouldSkip()) {
-      return;
-    }
     // Ignore children of AdjacentStrings to avoid double-reporting;
     // visitAdjacentStrings inspects the full concatenated literal.
     if (node.parent is AdjacentStrings) {
@@ -155,9 +145,6 @@ class _Visitor extends SimpleAstVisitor<void> {
 
   @override
   void visitStringInterpolation(StringInterpolation node) {
-    if (_shouldSkip()) {
-      return;
-    }
     // Ignore children of AdjacentStrings to avoid double-reporting.
     if (node.parent is AdjacentStrings) {
       return;
@@ -172,9 +159,6 @@ class _Visitor extends SimpleAstVisitor<void> {
 
   @override
   void visitAdjacentStrings(AdjacentStrings node) {
-    if (_shouldSkip()) {
-      return;
-    }
     final String? value = node.stringValue;
     if (value != null && _hasInvalidIssueLink(value)) {
       rule.reportAtNode(node);
